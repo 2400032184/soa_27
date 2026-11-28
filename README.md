@@ -325,11 +325,13 @@ By separating authentication, complaints, assignments, and notifications into in
 
 ## Frontend application
 
-This repository includes the ResolveNow React 19 and Vite frontend.
+The repository is organized into `backend/` (six Spring Boot services) and
+`frontend/` (the ResolveNow React 19 and Vite application).
 
 From the repository root, install dependencies and start the development server:
 
-```bash
+```powershell
+cd frontend
 npm install
 npm run dev
 ```
@@ -337,9 +339,9 @@ npm run dev
 The frontend is served at `http://localhost:5173`. During development, Vite
 proxies `/user`, `/complaints`, `/assignments`, `/notifications`, and `/api`
 requests to the API Gateway at `http://127.0.0.1:8890`, as configured in
-`vite.config.js`.
+`frontend/vite.config.js`.
 
-Useful frontend scripts:
+Run the frontend scripts from the `frontend/` directory:
 
 ```bash
 npm run lint
@@ -350,4 +352,4 @@ npm run preview
 The application includes the USER, ADMIN, and STAFF dashboards, role-aware
 navigation, authentication pages, complaint and assignment workflows,
 notifications, and the shared assistant components. Production build output
-is generated under `dist/`.
+is generated under `frontend/dist/`.
