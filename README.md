@@ -322,3 +322,32 @@ The project demonstrates the practical implementation of **Microservices, Servic
 By separating authentication, complaints, assignments, and notifications into independent services, the system provides a clear and organized architecture for complaint management.
 
 **Our goal is to ensure that every complaint is properly assigned, tracked, updated, and resolved without leaving any issue unanswered.**
+
+## Frontend application
+
+This repository includes the ResolveNow React 19 and Vite frontend.
+
+From the repository root, install dependencies and start the development server:
+
+```bash
+npm install
+npm run dev
+```
+
+The frontend is served at `http://localhost:5173`. During development, Vite
+proxies `/user`, `/complaints`, `/assignments`, `/notifications`, and `/api`
+requests to the API Gateway at `http://127.0.0.1:8890`, as configured in
+`vite.config.js`.
+
+Useful frontend scripts:
+
+```bash
+npm run lint
+npm run build
+npm run preview
+```
+
+The application includes the USER, ADMIN, and STAFF dashboards, role-aware
+navigation, authentication pages, complaint and assignment workflows,
+notifications, and the shared assistant components. Production build output
+is generated under `dist/`.
