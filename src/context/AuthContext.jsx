@@ -54,8 +54,8 @@ export function AuthProvider({ children }) {
   }, [])
 
   const login = useCallback(
-    async (email, password) => {
-      const res = await authService.login(email, password)
+    async (identifier, password) => {
+      const res = await authService.login(identifier, password)
       persist(res)
       return res.user
     },
@@ -64,11 +64,14 @@ export function AuthProvider({ children }) {
 
   const register = useCallback(
     async (payload) => {
-      const res = await authService.register(payload)
-      persist(res)
-      return res.user
+      return authService.register(payload)
     },
-    [persist],
+    [],
+  )
+
+  const setupAdmin = useCallback(
+    async (payload) => authService.setupAdmin(payload),
+    [],
   )
 
   const logout = useCallback(() => {
@@ -90,13 +93,14 @@ export function AuthProvider({ children }) {
       user: state.user,
       login,
       register,
+      setupAdmin,
       logout,
       updateProfileName,
       isAdmin: state.user?.role === 'ADMIN',
       isStaff: state.user?.role === 'STAFF',
       isUser: state.user?.role === 'USER',
     }),
-    [state, login, register, logout, updateProfileName],
+    [state, login, register, setupAdmin, logout, updateProfileName],
   )
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>

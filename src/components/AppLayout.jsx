@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react'
 import { NavLink, Outlet, useNavigate } from 'react-router-dom'
 import { useAuth } from '../context/AuthContext'
 import * as notificationService from '../services/notificationService'
+import * as userService from '../services/userService'
 import { emitDataChanged, onDataChanged } from '../utils/events'
 import { initials } from '../utils/format'
 import { useToast } from '../context/ToastContext'
@@ -396,6 +397,24 @@ export default function AppLayout() {
   const setIsEditingProfile = (value) => setProfileEditingState({ owner: profileStorageKey, value })
 
   useEffect(() => {
+    let alive = true
+    userService.profile()
+      .then((saved) => {
+        if (!alive || !saved) return
+        const merged = {
+          ...getStoredProfile(user, profileStorageKey),
+          ...saved,
+          name: saved.name || user?.name || 'User',
+          email: user?.email || saved.email || '',
+        }
+        setProfileState({ owner: profileStorageKey, value: merged })
+        setProfileDraft(merged)
+      })
+      .catch(() => {})
+    return () => { alive = false }
+  }, [profileStorageKey, user?.email, user?.name])
+
+  useEffect(() => {
     try {
       localStorage.setItem('resolvenow_dashboard_theme', theme)
     } catch {
@@ -416,15 +435,27 @@ export default function AppLayout() {
     }
   }, [profileState, profileStorageKey, user?.name, user?.email])
 
-  const saveProfile = (nextProfile) => {
+  const saveProfile = async (nextProfile) => {
     const normalizedProfile = {
       ...nextProfile,
       name: nextProfile.name?.trim() || user?.name || 'User',
       email: user?.email || '',
     }
-    updateProfileName(normalizedProfile.name)
-    setProfileState({ owner: profileStorageKey, value: normalizedProfile })
-    setProfileDraft(normalizedProfile)
+    try {
+      const saved = await userService.updateProfile(normalizedProfile)
+      const persisted = {
+        ...normalizedProfile,
+        ...saved,
+        name: saved?.name || normalizedProfile.name,
+        email: user?.email || saved?.email || '',
+      }
+      updateProfileName(persisted.name)
+      setProfileState({ owner: profileStorageKey, value: persisted })
+      setProfileDraft(persisted)
+      return persisted
+    } catch (error) {
+      throw error
+    }
   }
 
   const handleProfileChange = (field) => (event) => {
@@ -438,18 +469,26 @@ export default function AppLayout() {
     setProfileOpen(true)
   }
 
-  const handleSaveProfile = () => {
-    saveProfile(profileDraft)
-    setIsEditingProfile(false)
-    setProfileOpen(true)
-    toast.push('Profile details saved.', 'success')
+  const handleSaveProfile = async () => {
+    try {
+      await saveProfile(profileDraft)
+      setIsEditingProfile(false)
+      setProfileOpen(true)
+      toast.push('Profile details saved.', 'success')
+    } catch (error) {
+      toast.push(error?.response?.data?.message || error?.response?.data || 'Unable to save profile.', 'error')
+    }
   }
 
-  const handleAssistantSaveProfile = () => {
-    saveProfile(profileDraft)
-    setIsEditingProfile(false)
-    setProfileOpen(false)
-    toast.push('Profile details saved.', 'success')
+  const handleAssistantSaveProfile = async () => {
+    try {
+      await saveProfile(profileDraft)
+      setIsEditingProfile(false)
+      setProfileOpen(false)
+      toast.push('Profile details saved.', 'success')
+    } catch (error) {
+      toast.push(error?.response?.data?.message || error?.response?.data || 'Unable to save profile.', 'error')
+    }
   }
 
   const handleAssistantProfileField = (field, value) => {

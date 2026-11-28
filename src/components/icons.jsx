@@ -47,6 +47,20 @@ export const IconSearch = make(
   </>,
 )
 
+export const IconEye = make(
+  <>
+    <path d="M2.5 12s3.5-6 9.5-6 9.5 6 9.5 6-3.5 6-9.5 6-9.5-6-9.5-6z" />
+    <circle cx="12" cy="12" r="2.5" />
+  </>,
+)
+
+export const IconEyeOff = make(
+  <>
+    <path d="m3 3 18 18" />
+    <path d="M10.6 6.2A10.7 10.7 0 0 1 12 6c6 0 9.5 6 9.5 6a16.7 16.7 0 0 1-3.1 3.8M6.2 6.2C3.9 7.7 2.5 12 2.5 12s3.5 6 9.5 6c.8 0 1.5-.1 2.2-.3" />
+  </>,
+)
+
 export const IconCheck = make(<polyline points="20 6 9 17 4 12" />)
 
 export const IconClock = make(

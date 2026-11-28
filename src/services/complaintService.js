@@ -1,8 +1,6 @@
-// Complaint Service client (via API Gateway → /api/complaints/**)
+// Complaint Service client (via API Gateway → /complaints/**)
 
 import api from '../api/client'
-import { withFallback } from '../api/fallback'
-import * as mock from '../api/mockApi'
 
 function toArray(data) {
   if (Array.isArray(data)) return data
@@ -63,29 +61,38 @@ function withDuplicateReports(complaints) {
 }
 
 export function createComplaint(actor, payload) {
-  return withFallback(
-    async () => normalizeComplaint((await api.post('/api/complaints', payload)).data),
-    () => mock.mockCreateComplaint(actor, payload),
-  )
+  if (payload.file instanceof File) {
+    const form = new FormData()
+    form.append('title', payload.title)
+    form.append('description', payload.description)
+    form.append('category', payload.category)
+    form.append('priority', payload.priority)
+    form.append('file', payload.file)
+    return api.post('/complaints', form, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+    }).then((res) => normalizeComplaint(res.data))
+  }
+  return api.post('/complaints', payload).then((res) => normalizeComplaint(res.data))
 }
 
 export function myComplaints(userId) {
-  return withFallback(
-    async () => toArray((await api.get('/api/complaints/my')).data).map(normalizeComplaint),
-    () => mock.mockMyComplaints(userId),
-  )
+  return api.get('/complaints/my').then((res) => toArray(res.data).map(normalizeComplaint))
 }
 
 export function allComplaints() {
-  return withFallback(
-    async () => withDuplicateReports(toArray((await api.get('/api/complaints')).data).map(normalizeComplaint)),
-    () => withDuplicateReports(mock.mockAllComplaints()),
-  )
+  return api.get('/complaints').then((res) => withDuplicateReports(toArray(res.data).map(normalizeComplaint)))
 }
 
 export function complaintById(id) {
-  return withFallback(
-    async () => normalizeComplaint((await api.get(`/api/complaints/${id}`)).data),
-    () => mock.mockComplaintById(id),
-  )
+  return api.get(`/complaints/${id}`).then((res) => normalizeComplaint(res.data))
+}
+
+export function deleteComplaint(id) {
+  return api.delete(`/complaints/${id}`).then((res) => res.data)
+}
+
+export function originalEvidenceBlob(id) {
+  return api.get(`/complaints/${id}/evidence/original`, {
+    responseType: 'blob',
+  }).then((res) => URL.createObjectURL(res.data))
 }

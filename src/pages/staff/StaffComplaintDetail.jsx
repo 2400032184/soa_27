@@ -44,12 +44,19 @@ export default function StaffComplaintDetail() {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [confirmAction, setConfirmAction] = useState(null)
+  const [resolutionFile, setResolutionFile] = useState(null)
   const [now, setNow] = useState(Date.now())
 
   const load = () =>
     Promise.all([complaintService.complaintById(id), assignmentService.assignmentForComplaint(id)])
       .then(([c, a]) => {
-        setComplaint(c)
+        if (c?.imageUrl?.startsWith('/complaints/')) {
+          complaintService.originalEvidenceBlob(c.id)
+            .then((url) => setComplaint({ ...c, imageUrl: url }))
+            .catch(() => setComplaint(c))
+        } else {
+          setComplaint(c)
+        }
         setAssignment(a)
         setForm({ status: a?.status || '', note: '' })
       })
@@ -87,13 +94,26 @@ export default function StaffComplaintDetail() {
       setConfirmAction(null)
       return
     }
+    if (confirmAction.status === 'RESOLVED' && !resolutionFile) {
+      setError('Attach a resolution photograph before submitting.')
+      setConfirmAction(null)
+      return
+    }
     setBusy(true)
     try {
-      await assignmentService.updateStatus(user.name, {
-        assignmentId: assignment.id,
-        status: confirmAction.status,
-        resolutionNote: form.note.trim(),
-      })
+      if (confirmAction.status === 'RESOLVED') {
+        await assignmentService.submitResolution({
+          assignmentId: assignment.id,
+          resolutionNote: form.note.trim(),
+          file: resolutionFile,
+        })
+      } else {
+        await assignmentService.updateStatus(user.name, {
+          assignmentId: assignment.id,
+          status: confirmAction.status,
+          resolutionNote: form.note.trim(),
+        })
+      }
       emitDataChanged()
       toast.push(confirmAction.status === 'IN_PROGRESS' ? 'Work started — the customer has been notified.' : 'Complaint marked completed — the customer has been notified.', 'success')
       setConfirmAction(null)
@@ -153,7 +173,19 @@ export default function StaffComplaintDetail() {
                     disabled={!assignment}
                   />
                 </div>
-                <div className="staff-status-actions"><button type="button" className="btn btn-primary" disabled={busy || !assignment || assignment?.status !== 'ASSIGNED'} onClick={() => { setForm((f) => ({ ...f, status: 'IN_PROGRESS' })); setConfirmAction({ status: 'IN_PROGRESS' }) }}><IconWrench size={15} /> Start Work</button><button type="button" className="btn btn-success" disabled={busy || !assignment || assignment?.status !== 'IN_PROGRESS'} onClick={() => { setForm((f) => ({ ...f, status: 'RESOLVED' })); setConfirmAction({ status: 'RESOLVED' }) }}><IconCheck size={15} /> Mark Completed</button></div>
+                <div className="field">
+                  <label className="label" htmlFor="resolution-photo">Resolution photograph <span className="required">*</span></label>
+                  <input
+                    id="resolution-photo"
+                    className="input"
+                    type="file"
+                    accept="image/jpeg,image/png,image/webp"
+                    onChange={(event) => setResolutionFile(event.target.files?.[0] || null)}
+                    disabled={!assignment || !['IN_PROGRESS', 'REWORK'].includes(assignment.status)}
+                  />
+                  <span className="hint">JPG, PNG or WebP, up to 5 MB.</span>
+                </div>
+                <div className="staff-status-actions"><button type="button" className="btn btn-primary" disabled={busy || !assignment || assignment?.status !== 'ASSIGNED'} onClick={() => { setForm((f) => ({ ...f, status: 'IN_PROGRESS' })); setConfirmAction({ status: 'IN_PROGRESS' }) }}><IconWrench size={15} /> Start Work</button><button type="button" className="btn btn-success" disabled={busy || !assignment || !['IN_PROGRESS', 'REWORK'].includes(assignment.status)} onClick={() => { setForm((f) => ({ ...f, status: 'RESOLVED' })); setConfirmAction({ status: 'RESOLVED' }) }}><IconCheck size={15} /> Submit Resolution</button></div>
                 {!assignment && <p className="hint mt-8">Waiting for an administrator to assign this complaint.</p>}
                 {assignment?.status === 'CLOSED' && <p className="hint mt-8">This complaint is resolved. Staff cannot change the final status.</p>}
               </div>
@@ -200,8 +232,8 @@ export default function StaffComplaintDetail() {
           )}
         </div>
       </div>
-      <Modal open={Boolean(confirmAction)} title={confirmAction?.status === 'RESOLVED' ? 'Mark complaint as completed?' : 'Start work on complaint?'} onClose={() => !busy && setConfirmAction(null)} footer={<><button type="button" className="btn btn-ghost btn-sm" onClick={() => setConfirmAction(null)} disabled={busy}>Cancel</button><button type="button" className="btn btn-primary btn-sm" onClick={submit} disabled={busy}>{busy ? 'Updating…' : 'Confirm change'}</button></>}>
-        <p className="small">This will update <strong>#{complaint.id}</strong> from <strong>{assignment?.status?.replace('_', ' ')}</strong> to <strong>{confirmAction?.status === 'RESOLVED' ? 'COMPLETED' : 'IN PROGRESS'}</strong>.</p>
+      <Modal open={Boolean(confirmAction)} title={confirmAction?.status === 'RESOLVED' ? 'Submit resolution for verification?' : 'Start work on complaint?'} onClose={() => !busy && setConfirmAction(null)} footer={<><button type="button" className="btn btn-ghost btn-sm" onClick={() => setConfirmAction(null)} disabled={busy}>Cancel</button><button type="button" className="btn btn-primary btn-sm" onClick={submit} disabled={busy}>{busy ? 'Submitting…' : 'Confirm submission'}</button></>}>
+        <p className="small">This will submit <strong>#{complaint.id}</strong> for administrator verification{confirmAction?.status === 'RESOLVED' ? ' with the attached photograph and resolution note' : ' as IN PROGRESS'}.</p>
         <p className="small muted mt-8">The customer and service desk will receive the status update. Final resolution remains an administrator-controlled step.</p>
       </Modal>
     </>

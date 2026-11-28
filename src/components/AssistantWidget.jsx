@@ -1,6 +1,10 @@
 import { useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { IconArrowRight, IconLifeBuoy, IconSend, IconX } from './icons'
+import * as notificationService from '../services/notificationService'
+import * as complaintService from '../services/complaintService'
+import * as assignmentService from '../services/assignmentService'
+import { useAuth } from '../context/AuthContext'
 
 const DRAFT_KEY = 'resolvenow_voice_complaint_draft'
 const roleHome = (role) => role === 'ADMIN' ? '/admin' : role === 'STAFF' ? '/staff' : '/user'
@@ -200,6 +204,7 @@ export default function AssistantWidget({
   onSaveProfile,
   onCancelProfile,
 }) {
+  const { user } = useAuth()
   const navigate = useNavigate()
   const [activeBot, setActiveBot] = useState('')
   const [helpMessages, setHelpMessages] = useState([])
@@ -216,6 +221,7 @@ export default function AssistantWidget({
   const [profileField, setProfileField] = useState('')
   const [complaintDraft, setComplaintDraft] = useState(null)
   const [complaintStage, setComplaintStage] = useState('')
+  const [pendingAction, setPendingAction] = useState(null)
   const recognitionRef = useRef(null)
   const recognitionRestartRef = useRef(null)
   const recognitionRunningRef = useRef(false)
@@ -620,8 +626,17 @@ export default function AssistantWidget({
   }
 
   const showNotifications = () => {
-    push(setVoiceMessages, 'assistant', 'Opening your notifications. Each item shows its sender and ticket when that information is provided.')
-    navigateTo('/notifications', false)
+    Promise.all([
+      notificationService.myNotifications(user.id),
+      notificationService.unreadCount(user.id),
+    ]).then(([items, unread]) => {
+      push(setVoiceMessages, 'assistant',
+        `You have ${items.length} notification${items.length === 1 ? '' : 's'} and ${unread} unread.`)
+      navigateTo('/notifications', false)
+    }).catch((error) => {
+      push(setVoiceMessages, 'assistant',
+        `I could not retrieve notifications: ${error?.response?.data || error?.message || 'request failed'}`)
+    })
   }
 
   const handleVoiceCommand = (rawText) => {
@@ -631,6 +646,36 @@ export default function AssistantWidget({
     setVoiceInput('')
     setVoiceError('')
     const lower = text.toLowerCase()
+
+    if (pendingAction) {
+      if (/\b(cancel|no|stop|discard)\b/.test(lower)) {
+        setPendingAction(null)
+        push(setVoiceMessages, 'assistant', 'Action cancelled. Nothing was changed.')
+        return
+      }
+      if (/\b(yes|confirm|save|do it|submit|approve)\b/.test(lower)) {
+        const action = pendingAction
+        setPendingAction(null)
+        if (action.type === 'MARK_NOTIFICATION') {
+          notificationService.markRead(action.id)
+            .then(() => push(setVoiceMessages, 'assistant', 'The notification was marked as read.'))
+            .catch((error) => push(setVoiceMessages, 'assistant',
+              `The notification could not be updated: ${error?.response?.data || error?.message || 'request failed'}`))
+        } else if (action.type === 'START_ASSIGNMENT') {
+          assignmentService.updateStatus(user.name, {
+            assignmentId: action.assignmentId,
+            status: 'IN_PROGRESS',
+            resolutionNote: '',
+          }).then(() => push(setVoiceMessages, 'assistant',
+            `Complaint ${action.complaintId} is now IN_PROGRESS.`))
+            .catch((error) => push(setVoiceMessages, 'assistant',
+              `The status could not be updated: ${error?.response?.data || error?.message || 'request failed'}`))
+        }
+        return
+      }
+      push(setVoiceMessages, 'assistant', 'Please say “confirm” or “cancel” before I change anything.')
+      return
+    }
 
     const asksToLeaveTopic = /\b(leave|stop|skip|forget|cancel|exit|quit|move on|let us move on|let's move on)\b/.test(lower)
       && /\b(this|that|current|previous|topic|question|flow|complaint|profile|editing|it)\b/.test(lower)
@@ -681,6 +726,21 @@ export default function AssistantWidget({
       showNotifications()
       return
     }
+    if (/mark (?:the |this |that )?notification.*(?:read|opened)/.test(lower)
+        || /mark .*notification as read/.test(lower)) {
+      notificationService.myNotifications(user.id).then((items) => {
+        const unread = items.find((item) => !item.read)
+        if (!unread) {
+          push(setVoiceMessages, 'assistant', 'There are no unread notifications to mark.')
+          return
+        }
+        setPendingAction({ type: 'MARK_NOTIFICATION', id: unread.id })
+        push(setVoiceMessages, 'assistant',
+          `Should I mark notification ${unread.id} as read? Say “confirm” or “cancel”.`)
+      }).catch((error) => push(setVoiceMessages, 'assistant',
+        `I could not retrieve notifications: ${error?.response?.data || error?.message || 'request failed'}`))
+      return
+    }
     const wantsProfile = /\b(edit|update|change|manage|fix)\b.*\b(profile|my details|personal details|contact details)\b|\b(profile|my details|personal details|contact details)\b.*\b(edit|update|change|manage|fix)\b/.test(lower)
       || /\bchange my (name|email|phone|mobile|address|age|gender|bio)\b/.test(lower)
     if (/\b(?:change|update|set)\s+my\s+email\b/i.test(text)) {
@@ -714,6 +774,33 @@ export default function AssistantWidget({
       } else {
         continueComplaint(text)
       }
+      return
+    }
+
+    if (role === 'STAFF' && /\b(start|begin|progress)\b/.test(lower)
+        && /\b(work|working|complaint|ticket|assignment)\b/.test(lower)) {
+      const ticket = text.match(/\b(?:C)?(\d+)\b/i)
+      if (!ticket) {
+        push(setVoiceMessages, 'assistant', 'Which complaint or ticket should I start? Say its numeric ticket ID.')
+        return
+      }
+      const complaintId = Number(ticket[1])
+      assignmentService.assignmentForComplaint(complaintId)
+        .then((assignment) => {
+          if (!assignment) {
+            push(setVoiceMessages, 'assistant', `Complaint ${complaintId} is not assigned to you.`)
+            return
+          }
+          setPendingAction({
+            type: 'START_ASSIGNMENT',
+            assignmentId: assignment.id,
+            complaintId,
+          })
+          push(setVoiceMessages, 'assistant',
+            `Should I set complaint ${complaintId} to IN_PROGRESS? Say “confirm” or “cancel”.`)
+        })
+        .catch((error) => push(setVoiceMessages, 'assistant',
+          `I could not verify the assignment: ${error?.response?.data || error?.message || 'request failed'}`))
       return
     }
 

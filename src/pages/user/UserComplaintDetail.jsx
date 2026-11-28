@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import * as complaintService from '../../services/complaintService'
 import * as assignmentService from '../../services/assignmentService'
+import { apiError } from '../../api/client'
 import { buildTimeline } from '../../utils/timeline'
 import { fmtDateTime } from '../../utils/format'
 import ComplaintSummary from '../../components/ComplaintSummary'
@@ -12,21 +13,61 @@ import { DeptBadge, StatusBadge } from '../../components/badges'
 import { EmptyState, Spinner } from '../../components/ui'
 import { IconArrowRight, IconWrench } from '../../components/icons'
 
+const EMPTY_PAGE = {
+  id: null,
+  complaint: null,
+  assignment: null,
+  missing: false,
+  loadError: '',
+  assignmentError: '',
+}
+
 export default function UserComplaintDetail() {
   const { id } = useParams()
-  const [complaint, setComplaint] = useState(null)
-  const [assignment, setAssignment] = useState(null)
-  const [missing, setMissing] = useState(false)
+  const [page, setPage] = useState(EMPTY_PAGE)
+  const currentPage = page.id === id ? page : EMPTY_PAGE
+  const { complaint, assignment, missing, loadError, assignmentError } = currentPage
 
   useEffect(() => {
     let alive = true
-    Promise.all([complaintService.complaintById(id), assignmentService.assignmentForComplaint(id)])
-      .then(([c, a]) => {
+    const updatePage = (updates) => {
+      setPage((current) => ({
+        ...(current.id === id ? current : EMPTY_PAGE),
+        id,
+        ...updates,
+      }))
+    }
+
+    complaintService.complaintById(id)
+      .then(async (c) => {
         if (!alive) return
-        setComplaint(c)
-        setAssignment(a)
+        updatePage({ complaint: c })
+        if (c?.imageUrl?.startsWith('/complaints/')) {
+          complaintService.originalEvidenceBlob(c.id)
+            .then((url) => alive && updatePage({ complaint: { ...c, imageUrl: url } }))
+            .catch((error) => {
+              console.error(`Unable to load evidence for complaint ${c.id}`, error)
+              if (alive) updatePage({ complaint: c })
+            })
+        }
+
+        try {
+          const assignment = await assignmentService.assignmentForComplaint(id)
+          if (alive) updatePage({ assignment })
+        } catch (error) {
+          if (!alive) return
+          if (error?.response?.status === 404) {
+            updatePage({ assignment: null })
+          } else {
+            updatePage({ assignmentError: apiError(error) })
+          }
+        }
       })
-      .catch(() => alive && setMissing(true))
+      .catch((error) => {
+        if (!alive) return
+        if (error?.response?.status === 404) updatePage({ missing: true })
+        else updatePage({ loadError: apiError(error) })
+      })
     return () => {
       alive = false
     }
@@ -36,6 +77,13 @@ export default function UserComplaintDetail() {
     return (
       <div className="card">
         <EmptyState title="Complaint not found" hint="It may have been removed, or the link is incorrect." />
+      </div>
+    )
+  }
+  if (loadError) {
+    return (
+      <div className="card">
+        <div className="panel alert alert-error">Could not load this complaint: {loadError}</div>
       </div>
     )
   }
@@ -77,12 +125,15 @@ export default function UserComplaintDetail() {
               <h3 className="card-title">Assignment</h3>
               <p className="card-sub">Which department is handling your ticket</p>
             </div>
+            {assignmentError && <div className="panel alert alert-error">Assignment details could not be loaded: {assignmentError}</div>}
             {!assignment ? (
+              assignmentError ? null : (
               <EmptyState
                 icon={<IconWrench size={24} />}
                 title="Not assigned yet"
                 hint="An administrator will route this complaint to a department shortly."
               />
+              )
             ) : (
               <div className="panel">
                 <div className="kv-list">

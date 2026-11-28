@@ -62,8 +62,14 @@ All requests go through the gateway with header `Authorization: Bearer <jwt>`.
 
 | Method | Path       | Body                              | Response                     |
 | ------ | ---------- | --------------------------------- | ---------------------------- |
-| POST   | `/login`   | `{ email, password }`             | `{ token, user:{id,name,email,role} }` |
+| POST   | `/login`   | `{ email, username, password }` (the entered identifier is sent as both `email` and `username`) | `{ token, user:{id,name,email,role} }` |
 | POST   | `/register`| `{ name, email, password, role }` | `{ token, user }`            |
+
+The demo API accepts either email or the registered full name at login. For
+username login against the live backend, the Auth Service must also accept the
+`username` field and match it to the registered name. Registration requires at
+least 8 characters, including an uppercase letter, lowercase letter, number,
+and special character.
 
 ### Complaint Service — `/api/complaints`
 
@@ -116,20 +122,27 @@ src/
 │   ├── demoMode.js        # global demo-mode flag (backend-down fallback)
 │   ├── fallback.js        # withFallback(realCall, mockCall)
 │   └── mockApi.js         # localStorage mock of every endpoint (seed data)
-├── components/            # Navbar/AppLayout, ProtectedRoute, badges, Modal,
-│                          # Timeline, ComplaintSummary, StatCard, icons…
+├── assets/                # Images used by the landing and access pages
+├── components/            # Shared layout, widgets, complaint views, and UI
 ├── context/               # AuthContext (JWT session), ToastContext
-├── hooks/useDemoMode.js
+├── hooks/                 # Shared React hooks
 ├── pages/
-│   ├── LandingPage / LoginPage / RegisterPage / Notifications
-│   ├── user/              # UserDashboard, NewComplaint, MyComplaints, detail
-│   ├── admin/             # AdminDashboard, AdminComplaints, detail+assign, StaffManagement
-│   └── staff/             # StaffDashboard, StaffAssignments, detail+status update
-├── services/              # auth / complaint / assignment / notification / user clients
-├── utils/                 # formatting, event bus, nav helpers, timeline builder
-├── App.jsx                # router (role-guarded route trees)
-└── index.css              # design system (no UI framework)
+│   ├── LandingPage, AccessPages, Notifications
+│   ├── user/              # User dashboard, complaints, and complaint details
+│   ├── admin/             # Admin dashboard, complaints, and staff management
+│   └── staff/             # Staff dashboard, assignments, and complaint details
+├── services/              # API clients grouped by backend domain
+├── utils/                 # Formatting, events, navigation, and timeline helpers
+├── App.jsx                # Routes and role-protected page groups
+├── constants.js           # Shared statuses, categories, and departments
+├── main.jsx               # React entry point and application providers
+└── index.css              # Shared design system and application styles
 ```
+
+Styles are intentionally centralized in `index.css` so shared page and component
+styles stay consistent; individual JSX files do not need duplicate CSS files.
+The `assets/` directory contains images referenced by the application, while
+`public/` contains the favicon served by Vite.
 
 ## Scripts
 

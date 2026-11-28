@@ -29,7 +29,8 @@ export function timeAgo(iso) {
 }
 
 export function initials(name = '') {
-  return name
+  return String(name ?? '')
+    .trim()
     .split(/\s+/)
     .filter(Boolean)
     .slice(0, 2)

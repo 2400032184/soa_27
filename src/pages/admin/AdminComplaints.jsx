@@ -3,7 +3,9 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import * as complaintService from '../../services/complaintService'
-import { onDataChanged } from '../../utils/events'
+import { apiError } from '../../api/client'
+import { useToast } from '../../context/ToastContext'
+import { emitDataChanged, onDataChanged } from '../../utils/events'
 import { fmtDateTime, ticketId } from '../../utils/format'
 import { PriorityBadge, StatusBadge } from '../../components/badges'
 import { EmptyState, Spinner } from '../../components/ui'
@@ -13,9 +15,14 @@ import { DEPARTMENTS, PRIORITIES, STATUSES, STATUS_LABELS } from '../../constant
 
 export default function AdminComplaints() {
   const navigate = useNavigate()
+  const toast = useToast()
   const [searchParams, setSearchParams] = useSearchParams()
   const [complaints, setComplaints] = useState(null)
   const [viewMode, setViewMode] = useState('cards')
+  const [selectionMode, setSelectionMode] = useState(false)
+  const [selectedIds, setSelectedIds] = useState([])
+  const [deleting, setDeleting] = useState(false)
+  const [deleteError, setDeleteError] = useState('')
   const requestedStatus = searchParams.get('status')
   const requestedDepartment = searchParams.get('department')
   const requestedPriority = searchParams.get('priority')
@@ -28,6 +35,60 @@ export default function AdminComplaints() {
     if (value && value !== 'ALL') next.set(key, value)
     else next.delete(key)
     setSearchParams(next, { replace: true })
+    if (selectionMode) setSelectedIds([])
+  }
+  const toggleSelectionMode = () => {
+    if (selectionMode) {
+      setSelectionMode(false)
+      setSelectedIds([])
+      setDeleteError('')
+      return
+    }
+    setViewMode('list')
+    setSelectionMode(true)
+    setSelectedIds([])
+    setDeleteError('')
+    updateFilter('status', 'CLOSED')
+  }
+  const toggleSelected = (id) => {
+    setSelectedIds((current) => current.includes(id)
+      ? current.filter((selectedId) => selectedId !== id)
+      : [...current, id])
+  }
+  const deleteSelected = async () => {
+    const selected = (complaints || []).filter(
+      (complaint) => complaint.status === 'CLOSED' && selectedIds.includes(complaint.id)
+    )
+    if (!selected.length) return
+
+    if (!window.confirm(`Permanently delete ${selected.length} selected CLOSED complaint(s)? This cannot be undone.`)) {
+      return
+    }
+
+    setDeleting(true)
+    setDeleteError('')
+    try {
+      const results = await Promise.allSettled(
+        selected.map((complaint) => complaintService.deleteComplaint(complaint.id))
+      )
+      const failed = results.filter((result) => result.status === 'rejected')
+      const deletedIds = selected
+        .filter((_, index) => results[index].status === 'fulfilled')
+        .map((complaint) => complaint.id)
+      setComplaints((current) => current.filter((complaint) => !deletedIds.includes(complaint.id)))
+      setSelectedIds((current) => current.filter((id) => !deletedIds.includes(id)))
+      if (deletedIds.length) emitDataChanged()
+
+      if (failed.length) {
+        const message = `${deletedIds.length} complaint(s) deleted; ${failed.length} failed. ${apiError(failed[0].reason)}`
+        setDeleteError(message)
+        toast.push(message, 'error')
+      } else {
+        toast.push(`${deletedIds.length} closed complaint(s) deleted.`, 'success')
+      }
+    } finally {
+      setDeleting(false)
+    }
   }
 
   useEffect(() => {
@@ -68,9 +129,29 @@ export default function AdminComplaints() {
       <div className="page-header">
         <div>
           <h1 className="page-title">All Complaints</h1>
-          <p className="page-sub">{filtered.length} of {complaints.length} shown — click a row to assign or update</p>
+          <p className="page-sub">{filtered.length} of {complaints.length} shown — {selectionMode ? 'select closed complaints to permanently delete' : 'click a row to assign or update'}</p>
         </div>
+        {selectionMode ? (
+          <div className="account-delete-actions">
+            <span className="card-sub">{selectedIds.length} selected</span>
+            <button type="button" className="btn btn-ghost" onClick={() => setSelectedIds(filtered.filter((c) => c.status === 'CLOSED').map((c) => c.id))} disabled={deleting || !filtered.some((c) => c.status === 'CLOSED')}>
+              Select all shown
+            </button>
+            <button type="button" className="btn btn-ghost" onClick={toggleSelectionMode} disabled={deleting}>
+              Cancel
+            </button>
+            <button type="button" className="btn btn-primary" onClick={deleteSelected} disabled={!selectedIds.length || deleting}>
+              {deleting ? 'Deleting…' : `Delete selected (${selectedIds.length})`}
+            </button>
+          </div>
+        ) : (
+          <button type="button" className="btn btn-ghost" onClick={toggleSelectionMode}>
+            Select closed complaints to delete
+          </button>
+        )}
       </div>
+
+      {deleteError && <div className="alert alert-error" role="alert">{deleteError}</div>}
 
       <div className="filter-bar">
         <select className="select" value={status} onChange={(e) => updateFilter('status', e.target.value)} aria-label="Filter by status">
@@ -104,7 +185,7 @@ export default function AdminComplaints() {
           value={query}
           onChange={(e) => updateFilter('search', e.target.value)}
         />
-        <ComplaintViewToggle value={viewMode} onChange={setViewMode} />
+        {!selectionMode && <ComplaintViewToggle value={viewMode} onChange={setViewMode} />}
       </div>
 
       {viewMode === 'cards' ? (
@@ -122,6 +203,7 @@ export default function AdminComplaints() {
         <table className="data-table">
           <thead>
             <tr>
+              {selectionMode && <th>Select</th>}
               <th>Ticket</th>
               <th>Title</th>
               <th>Customer</th>
@@ -134,6 +216,20 @@ export default function AdminComplaints() {
           <tbody>
             {filtered.map((c) => (
               <tr key={c.id} className="row-click" onClick={() => navigate(`/admin/complaints/${c.id}`)}>
+                {selectionMode && (
+                  <td onClick={(event) => event.stopPropagation()}>
+                    {c.status === 'CLOSED' && (
+                      <input
+                        className="account-select-checkbox"
+                        type="checkbox"
+                        checked={selectedIds.includes(c.id)}
+                        onChange={() => toggleSelected(c.id)}
+                        aria-label={`Select closed complaint ${ticketId(c.id)} for deletion`}
+                        disabled={deleting}
+                      />
+                    )}
+                  </td>
+                )}
                 <td className="cell-strong nowrap">{ticketId(c.id)}</td>
                 <td className="cell-strong">{c.title}</td>
                 <td>{c.createdBy?.name || '—'}</td>

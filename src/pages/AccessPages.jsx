@@ -1,22 +1,28 @@
 import { useState } from 'react'
 import { Link, Navigate, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { apiError } from '../api/client'
-import { resetDemoData } from '../api/mockApi'
-import { IconArrowRight, IconGrid, IconLifeBuoy, IconShield, IconTicket, IconUsers } from '../components/icons'
+import { IconArrowRight, IconEye, IconEyeOff, IconGrid, IconLifeBuoy, IconShield, IconTicket, IconUsers } from '../components/icons'
 import { useAuth } from '../context/AuthContext'
+import { useToast } from '../context/ToastContext'
 import { homeFor } from '../utils/nav'
 import homepage from '../assets/homepage.jpeg'
 
 const ROLES = [
   { key: 'user', value: 'USER', label: 'Customer', title: 'User access', description: 'Raise a request and follow its progress.', icon: IconTicket },
-  { key: 'staff', value: 'STAFF', label: 'Service staff', title: 'Staff access', description: 'Work through the requests assigned to you.', icon: IconUsers },
-  { key: 'admin', value: 'ADMIN', label: 'Administrator', title: 'Admin access', description: 'Oversee service operations and support teams.', icon: IconShield },
+  { key: 'staff', value: 'STAFF', label: 'Service staff', title: 'Staff access', description: 'Sign in to work requests assigned by your administrator.', icon: IconUsers },
+  { key: 'admin', value: 'ADMIN', label: 'Administrator', title: 'Admin access', description: 'Sign in or use the secure first-time setup.', icon: IconShield },
 ]
 
-const DEMO_ACCOUNTS = {
-  USER: { email: 'user@resolvenow.com', password: 'user123' },
-  STAFF: { email: 'ravi@resolvenow.com', password: 'staff123' },
-  ADMIN: { email: 'admin@resolvenow.com', password: 'admin123' },
+const PASSWORD_RULES = [
+  { message: 'at least 8 characters', test: (password) => password.length >= 8 },
+  { message: 'one uppercase letter', test: (password) => /[A-Z]/.test(password) },
+  { message: 'one lowercase letter', test: (password) => /[a-z]/.test(password) },
+  { message: 'one number', test: (password) => /\d/.test(password) },
+  { message: 'one special character', test: (password) => /[^A-Za-z0-9]/.test(password) },
+]
+
+function passwordIssues(password) {
+  return PASSWORD_RULES.filter((rule) => !rule.test(password)).map((rule) => rule.message)
 }
 
 function usePublicTheme() {
@@ -66,6 +72,38 @@ function PublicHeader({ theme, onToggleTheme, backTo = '/' }) {
   )
 }
 
+function PasswordField({ id, label, value, onChange, autoComplete, placeholder, hint = '' }) {
+  const [visible, setVisible] = useState(false)
+
+  return (
+    <div className="access-field">
+      <label htmlFor={id}>{label}</label>
+      <span className="access-password-wrap">
+        <input
+          id={id}
+          type={visible ? 'text' : 'password'}
+          value={value}
+          onChange={onChange}
+          autoComplete={autoComplete}
+          placeholder={placeholder}
+          aria-describedby={hint ? `${id}-hint` : undefined}
+          required
+        />
+        <button
+          type="button"
+          className="password-visibility-toggle"
+          onClick={() => setVisible((current) => !current)}
+          aria-label={visible ? 'Hide password' : 'Show password'}
+          aria-pressed={visible}
+        >
+          {visible ? <IconEyeOff size={17} /> : <IconEye size={17} />}
+        </button>
+      </span>
+      {hint && <small className="password-policy" id={`${id}-hint`}>{hint}</small>}
+    </div>
+  )
+}
+
 export function RoleSelectionPage() {
   const { user } = useAuth()
   const navigate = useNavigate()
@@ -90,7 +128,7 @@ export function RoleSelectionPage() {
         <div className="role-choice-intro">
           <span className="access-kicker"><IconLifeBuoy size={15} /> RESOLVENOW ACCESS</span>
           <h1>Welcome to your<br /><em>side of the service.</em></h1>
-          <p>Choose a workspace to continue. We’ll take you to a sign in and account setup designed for your role.</p>
+          <p>Choose a workspace to continue. Users can register publicly; staff accounts are created by an administrator.</p>
         </div>
         <div className="role-choice-grid">
           {ROLES.map((role, index) => {
@@ -127,14 +165,31 @@ export function RoleSelectionPage() {
 export function RoleAuthPage() {
   const { role: roleKey } = useParams()
   const [searchParams] = useSearchParams()
-  const location = useLocation()
   const navigate = useNavigate()
-  const { user, login, register, logout } = useAuth()
+  const { user, login, register, setupAdmin } = useAuth()
+  const { push: pushToast } = useToast()
   const [theme, toggleTheme] = usePublicTheme()
   const role = ROLES.find((item) => item.key === String(roleKey || '').toLowerCase())
-  const [mode, setMode] = useState(searchParams.get('mode') === 'register' ? 'register' : 'login')
-  const [loginForm, setLoginForm] = useState({ email: '', password: '' })
-  const [registerForm, setRegisterForm] = useState({ name: '', email: '', password: '', confirm: '' })
+  const requestedMode = searchParams.get('mode')
+  const stateKey = `${roleKey}:${requestedMode || ''}`
+  const initialMode = (() => {
+    if (role?.value === 'USER' && requestedMode === 'register') return 'register'
+    if (role?.value === 'ADMIN' && requestedMode === 'setup') return 'setup'
+    return 'login'
+  })()
+  const [modeState, setModeState] = useState(() => ({ key: stateKey, value: initialMode }))
+  const mode = modeState.key === stateKey ? modeState.value : initialMode
+  const setMode = (nextMode) => {
+    setModeState((current) => ({
+      key: stateKey,
+      value: typeof nextMode === 'function'
+        ? nextMode(current.key === stateKey ? current.value : initialMode)
+        : nextMode,
+    }))
+  }
+  const [loginForm, setLoginForm] = useState({ identifier: '', password: '' })
+  const [registerForm, setRegisterForm] = useState({ name: '', username: '', email: '', password: '', confirm: '' })
+  const [setupForm, setSetupForm] = useState({ name: '', username: '', email: '', password: '', confirm: '', setupKey: '' })
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
 
@@ -146,24 +201,30 @@ export function RoleAuthPage() {
     setMode((current) => current === 'login' ? 'register' : 'login')
   }
 
+  const reportAuthError = (message, fieldId) => {
+    setError(message)
+    pushToast(message, 'error')
+    if (fieldId) requestAnimationFrame(() => document.getElementById(fieldId)?.focus())
+  }
+
   const submitLogin = async (event) => {
     event.preventDefault()
     setError('')
-    if (!loginForm.email.trim() || !loginForm.password) {
-      setError('Enter your email and password to continue.')
+    if (!loginForm.identifier.trim()) {
+      reportAuthError('Username or email is required. Enter your username or email address.', 'login-identifier')
+      return
+    }
+    if (!loginForm.password) {
+      reportAuthError('Password is required. Enter your password to sign in.', 'login-password')
       return
     }
     setBusy(true)
     try {
-      const signedInUser = await login(loginForm.email.trim(), loginForm.password)
-      if (signedInUser.role !== role.value) {
-        logout()
-        setError(`That account belongs to ${signedInUser.role.toLowerCase()} access. Choose the matching workspace and try again.`)
-        return
-      }
-      navigate(location.state?.from || homeFor(signedInUser.role), { replace: true })
+      const signedInUser = await login(loginForm.identifier.trim(), loginForm.password)
+      pushToast(`Sign in successful. Welcome back, ${signedInUser.name}.`, 'success')
+      navigate(homeFor(signedInUser.role), { replace: true })
     } catch (requestError) {
-      setError(apiError(requestError))
+      reportAuthError(`Sign in failed: ${apiError(requestError)}`, 'login-identifier')
     } finally {
       setBusy(false)
     }
@@ -172,45 +233,114 @@ export function RoleAuthPage() {
   const submitRegister = async (event) => {
     event.preventDefault()
     setError('')
-    const { name, email, password, confirm } = registerForm
-    if (!name.trim() || !email.trim() || !password || !confirm) {
-      setError('Complete each field to create your account.')
+    const { name, username, email, password, confirm } = registerForm
+    if (!name.trim()) {
+      reportAuthError('Full name is required.', 'register-name')
       return
     }
-    if (password.length < 6) {
-      setError('Choose a password with at least 6 characters.')
+    if (!username.trim()) {
+      reportAuthError('Username is required.', 'register-username')
+      return
+    }
+    if (!email.trim()) {
+      reportAuthError('Email address is required. Enter an email address for account recovery and notifications.', 'register-email')
+      return
+    }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {
+      reportAuthError('Email address is not valid. Check the address and try again.', 'register-email')
+      return
+    }
+    if (!password) {
+      reportAuthError('Password is required. Create a password that meets the rules shown below the field.', 'register-password')
+      return
+    }
+    const issues = passwordIssues(password)
+    if (issues.length) {
+      reportAuthError(`Password requirements not met: ${issues.join(', ')}.`, 'register-password')
+      return
+    }
+    if (!confirm) {
+      reportAuthError('Confirm password is required. Enter the same password again.', 'confirm-password')
       return
     }
     if (password !== confirm) {
-      setError('Your passwords do not match.')
+      reportAuthError('Passwords do not match. Re-enter the same password in both fields.', 'confirm-password')
       return
     }
     setBusy(true)
     try {
       const createdUser = await register({
         name: name.trim(),
+        username: username.trim(),
         email: email.trim(),
         password,
-        role: role.value,
       })
-      if (createdUser.role !== role.value) {
-        logout()
-        setError('The account was created with a different workspace role. Please contact your service administrator.')
+      if (createdUser?.role && String(createdUser.role).replace(/^ROLE_/, '').toUpperCase() !== 'USER') {
+        reportAuthError('The server did not create a USER account. Please contact support.')
         return
       }
-      navigate(homeFor(createdUser.role), { replace: true })
+      pushToast('Sign up successful. Your account is ready. Please sign in.', 'success')
+      setRegisterForm({ name: '', username: '', email: '', password: '', confirm: '' })
+      setMode('login')
+      navigate('/access/user', { replace: true })
     } catch (requestError) {
-      setError(apiError(requestError))
+      reportAuthError(`Sign up failed: ${apiError(requestError)}`)
     } finally {
       setBusy(false)
     }
   }
 
-  const useDemoAccount = () => {
-    const demo = DEMO_ACCOUNTS[role.value]
-    setLoginForm(demo)
-    setMode('login')
+  const submitAdminSetup = async (event) => {
+    event.preventDefault()
     setError('')
+    const { name, username, email, password, confirm } = setupForm
+    if (!name.trim() || !username.trim() || !email.trim()) {
+      reportAuthError('Full name, username and email address are required.')
+      return
+    }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {
+      reportAuthError('Email address is not valid. Check the address and try again.')
+      return
+    }
+    if (!password) {
+      reportAuthError('Password is required.')
+      return
+    }
+    const issues = passwordIssues(password)
+    if (issues.length) {
+      reportAuthError(`Password requirements not met: ${issues.join(', ')}.`)
+      return
+    }
+    if (!confirm || password !== confirm) {
+      reportAuthError('Passwords do not match. Re-enter the same password in both fields.')
+      return
+    }
+    if (!setupForm.setupKey.trim()) {
+      reportAuthError('Administrator setup key is required.', 'setup-key')
+      return
+    }
+    setBusy(true)
+    try {
+      await setupAdmin({
+        name: name.trim(),
+        username: username.trim(),
+        email: email.trim(),
+        password,
+        setupKey: setupForm.setupKey.trim(),
+      })
+      pushToast('Administrator setup successful. Please sign in.', 'success')
+      setSetupForm({ name: '', username: '', email: '', password: '', confirm: '', setupKey: '' })
+      setMode('login')
+      navigate('/access/admin', { replace: true })
+    } catch (requestError) {
+      const backendMessage = apiError(requestError)
+      const message = /admin(?:istrator)?.*(already|configured|exists)|already.*admin/i.test(backendMessage)
+        ? 'Administrator account is already configured. Please sign in.'
+        : backendMessage
+      reportAuthError(`Administrator setup failed: ${message}`)
+    } finally {
+      setBusy(false)
+    }
   }
 
   const RoleIcon = role.icon
@@ -222,120 +352,187 @@ export function RoleAuthPage() {
         <div className="role-auth-intro">
           <Link className="auth-role-back" to="/access">← All workspaces</Link>
           <span className="access-kicker"><RoleIcon size={15} /> {role.label.toUpperCase()} WORKSPACE</span>
-          <h1>{mode === 'login' ? 'Good to have you' : 'Make yourself'}<br /><em>{mode === 'login' ? 'back with us.' : 'at home here.'}</em></h1>
+          <h1>{mode === 'login' ? 'Good to have you' : mode === 'setup' ? 'Set up the' : 'Make yourself'}<br /><em>{mode === 'login' ? 'back with us.' : mode === 'setup' ? 'first administrator.' : 'at home here.'}</em></h1>
           <p>Secure access to the people, updates, and work that matter to you.</p>
         </div>
-        <section className={`role-auth-card${mode === 'register' ? ' is-register' : ''}`} aria-label={`${role.title} sign in and sign up`}>
+        <section className={`role-auth-card${mode !== 'login' ? ' is-register' : ''}`} aria-label={`${role.title} sign in and account setup`}>
           <div className="role-auth-form-window">
             <div className="role-auth-form-track">
               <div className="role-auth-form-pane" aria-hidden={mode !== 'login'}>
-                <form className="role-auth-form" onSubmit={submitLogin}>
+                <form className="role-auth-form" onSubmit={submitLogin} noValidate>
                   <span className="auth-role-label">{role.label} sign in</span>
                   <h2>Welcome back</h2>
                   <p>Sign in to continue to your workspace.</p>
                   {error && mode === 'login' && <div className="alert alert-error" role="alert">{error}</div>}
                   <label className="access-field">
-                    <span>Email address</span>
+                    <span>Username or Email Address</span>
                     <input
-                      type="email"
-                      value={loginForm.email}
-                      onChange={(event) => setLoginForm((form) => ({ ...form, email: event.target.value }))}
-                      autoComplete="email"
-                      placeholder="you@example.com"
+                      id="login-identifier"
+                      type="text"
+                      value={loginForm.identifier}
+                      onChange={(event) => setLoginForm((form) => ({ ...form, identifier: event.target.value }))}
+                      autoComplete="username"
+                      placeholder="Enter your username or email"
                       required
                     />
                   </label>
-                  <label className="access-field">
-                    <span>Password</span>
-                    <input
-                      type="password"
-                      value={loginForm.password}
-                      onChange={(event) => setLoginForm((form) => ({ ...form, password: event.target.value }))}
-                      autoComplete="current-password"
-                      placeholder="Enter your password"
-                      required
-                    />
-                  </label>
+                  <PasswordField
+                    id="login-password"
+                    label="Password"
+                    value={loginForm.password}
+                    onChange={(event) => setLoginForm((form) => ({ ...form, password: event.target.value }))}
+                    autoComplete="current-password"
+                    placeholder="Enter your password"
+                  />
                   <button className="public-button public-button-primary auth-submit" type="submit" disabled={busy}>
                     {busy ? 'Signing in…' : 'Sign in'} <IconArrowRight size={16} />
                   </button>
                   <div className="access-form-bottom">
-                    <span>New to this workspace?</span>
-                    <button type="button" onClick={toggleMode}>Create account</button>
+                    {role.value === 'USER' ? (
+                      <>
+                        <span>New to this workspace?</span>
+                        <button type="button" onClick={toggleMode}>Create account</button>
+                      </>
+                    ) : role.value === 'ADMIN' ? (
+                      <>
+                        <span>First administrator setup?</span>
+                        <button type="button" onClick={() => { setError(''); setMode('setup') }}>Set up admin</button>
+                      </>
+                    ) : <span>Staff accounts are created by an administrator.</span>}
                   </div>
-                  <button type="button" className="demo-account-button" onClick={useDemoAccount}>Use demo {role.label.toLowerCase()} account</button>
-                  <button
-                    type="button"
-                    className="demo-account-button"
-                    onClick={() => {
-                      resetDemoData()
-                      setError('Demo data has been reset to its original sample.')
-                    }}
-                  >
-                    Reset demo data
-                  </button>
                 </form>
               </div>
-              <div className="role-auth-form-pane" aria-hidden={mode !== 'register'}>
-                <form className="role-auth-form" onSubmit={submitRegister}>
-                  <span className="auth-role-label">{role.label} registration</span>
-                  <h2>Create your account</h2>
-                  <p>Your ResolveNow workspace starts here.</p>
-                  {error && mode === 'register' && <div className="alert alert-error" role="alert">{error}</div>}
-                  <label className="access-field">
-                    <span>Full name</span>
-                    <input
-                      type="text"
-                      value={registerForm.name}
-                      onChange={(event) => setRegisterForm((form) => ({ ...form, name: event.target.value }))}
-                      autoComplete="name"
-                      placeholder="Your name"
-                      required
-                    />
-                  </label>
-                  <label className="access-field">
-                    <span>Email address</span>
-                    <input
-                      type="email"
-                      value={registerForm.email}
-                      onChange={(event) => setRegisterForm((form) => ({ ...form, email: event.target.value }))}
-                      autoComplete="email"
-                      placeholder="you@example.com"
-                      required
-                    />
-                  </label>
-                  <div className="access-field-row">
+              <div className="role-auth-form-pane" aria-hidden={mode === 'login'}>
+                {role.value === 'USER' && mode === 'register' && (
+                  <form className="role-auth-form" onSubmit={submitRegister} noValidate>
+                    <span className="auth-role-label">User registration</span>
+                    <h2>Create your account</h2>
+                    <p>Your ResolveNow workspace starts here.</p>
+                    {error && <div className="alert alert-error" role="alert">{error}</div>}
                     <label className="access-field">
-                      <span>Password</span>
+                      <span>Full name</span>
                       <input
-                        type="password"
-                        value={registerForm.password}
-                        onChange={(event) => setRegisterForm((form) => ({ ...form, password: event.target.value }))}
-                        autoComplete="new-password"
-                        placeholder="At least 6 characters"
+                        id="register-name"
+                        type="text"
+                        value={registerForm.name}
+                        onChange={(event) => setRegisterForm((form) => ({ ...form, name: event.target.value }))}
+                        autoComplete="name"
+                        placeholder="Your name"
                         required
                       />
                     </label>
                     <label className="access-field">
-                      <span>Confirm password</span>
+                      <span>Username</span>
                       <input
-                        type="password"
+                        id="register-username"
+                        type="text"
+                        value={registerForm.username}
+                        onChange={(event) => setRegisterForm((form) => ({ ...form, username: event.target.value }))}
+                        autoComplete="username"
+                        placeholder="Choose a username"
+                        required
+                      />
+                    </label>
+                    <label className="access-field">
+                      <span>Email address</span>
+                      <input
+                        id="register-email"
+                        type="email"
+                        value={registerForm.email}
+                        onChange={(event) => setRegisterForm((form) => ({ ...form, email: event.target.value }))}
+                        autoComplete="email"
+                        placeholder="you@example.com"
+                        required
+                      />
+                    </label>
+                    <div className="access-field-row">
+                      <PasswordField
+                        id="register-password"
+                        label="Password"
+                        value={registerForm.password}
+                        onChange={(event) => setRegisterForm((form) => ({ ...form, password: event.target.value }))}
+                        autoComplete="new-password"
+                        placeholder="At least 8 characters"
+                        hint="Use at least 8 characters, including uppercase, lowercase, a number, and a symbol."
+                      />
+                      <PasswordField
+                        id="confirm-password"
+                        label="Confirm password"
                         value={registerForm.confirm}
                         onChange={(event) => setRegisterForm((form) => ({ ...form, confirm: event.target.value }))}
                         autoComplete="new-password"
                         placeholder="Repeat password"
-                        required
                       />
-                    </label>
-                  </div>
-                  <button className="public-button public-button-primary auth-submit" type="submit" disabled={busy}>
-                    {busy ? 'Creating account…' : 'Create account'} <IconArrowRight size={16} />
-                  </button>
-                  <div className="access-form-bottom">
-                    <span>Already have an account?</span>
-                    <button type="button" onClick={toggleMode}>Sign in</button>
-                  </div>
-                </form>
+                    </div>
+                    <button className="public-button public-button-primary auth-submit" type="submit" disabled={busy}>
+                      {busy ? 'Creating account…' : 'Create account'} <IconArrowRight size={16} />
+                    </button>
+                    <div className="access-form-bottom">
+                      <span>Already have an account?</span>
+                      <button type="button" onClick={toggleMode}>Sign in</button>
+                    </div>
+                  </form>
+                )}
+                {role.value === 'ADMIN' && mode === 'setup' && (
+                  <form className="role-auth-form" onSubmit={submitAdminSetup} noValidate>
+                    <span className="auth-role-label">Initial administrator setup</span>
+                    <h2>Set up the first admin</h2>
+                    <p>The server accepts this setup only while administrator setup is available.</p>
+                    {error && <div className="alert alert-error" role="alert">{error}</div>}
+                    {[
+                      ['setup-name', 'Full name', 'name', 'Your name', 'name'],
+                      ['setup-username', 'Username', 'username', 'Choose a username', 'username'],
+                      ['setup-email', 'Email address', 'email', 'admin@example.com', 'email'],
+                    ].map(([id, label, key, placeholder, autoComplete]) => (
+                      <label className="access-field" key={id}>
+                        <span>{label}</span>
+                        <input
+                          id={id}
+                          type={key === 'email' ? 'email' : 'text'}
+                          value={setupForm[key]}
+                          onChange={(event) => setSetupForm((form) => ({ ...form, [key]: event.target.value }))}
+                          autoComplete={autoComplete}
+                          placeholder={placeholder}
+                          required
+                        />
+                      </label>
+                    ))}
+                    <div className="access-field-row">
+                      <PasswordField
+                        id="setup-password"
+                        label="Password"
+                        value={setupForm.password}
+                        onChange={(event) => setSetupForm((form) => ({ ...form, password: event.target.value }))}
+                        autoComplete="new-password"
+                        placeholder="At least 8 characters"
+                        hint="Use at least 8 characters, including uppercase, lowercase, a number, and a symbol."
+                      />
+                      <PasswordField
+                        id="setup-confirm-password"
+                        label="Confirm password"
+                        value={setupForm.confirm}
+                        onChange={(event) => setSetupForm((form) => ({ ...form, confirm: event.target.value }))}
+                        autoComplete="new-password"
+                        placeholder="Repeat password"
+                      />
+                    </div>
+                    <PasswordField
+                      id="setup-key"
+                      label="Administrator setup key"
+                      value={setupForm.setupKey}
+                      onChange={(event) => setSetupForm((form) => ({ ...form, setupKey: event.target.value }))}
+                      autoComplete="off"
+                      placeholder="Enter the key configured on the auth service"
+                    />
+                    <button className="public-button public-button-primary auth-submit" type="submit" disabled={busy}>
+                      {busy ? 'Setting up…' : 'Set up administrator'} <IconArrowRight size={16} />
+                    </button>
+                    <div className="access-form-bottom">
+                      <span>Already configured?</span>
+                      <button type="button" onClick={() => { setError(''); setMode('login') }}>Sign in</button>
+                    </div>
+                  </form>
+                )}
               </div>
             </div>
           </div>
@@ -344,11 +541,13 @@ export function RoleAuthPage() {
             <div className="role-auth-visual-copy">
               <span className="visual-brand-mark"><IconLifeBuoy size={20} /></span>
               <span className="access-kicker">RESOLVENOW · {role.label.toUpperCase()}</span>
-              <h2>{mode === 'login' ? 'Your next clear answer starts here.' : 'A better support experience starts here.'}</h2>
-              <p>{mode === 'login' ? 'Sign in and pick up every conversation right where it left off.' : `Your ${role.label.toLowerCase()} workspace keeps every update close and every next step clear.`}</p>
-              <button className="visual-mode-toggle" type="button" onClick={toggleMode}>
-                {mode === 'login' ? 'New here? Create an account' : 'Already with us? Sign in'} <IconArrowRight size={15} />
-              </button>
+              <h2>{mode === 'login' ? 'Your next clear answer starts here.' : mode === 'setup' ? 'A secure start for your service team.' : 'A better support experience starts here.'}</h2>
+              <p>{mode === 'login' ? 'Sign in and pick up every conversation right where it left off.' : mode === 'setup' ? 'The setup endpoint is the authority on whether the first administrator can be created.' : `Your ${role.label.toLowerCase()} workspace keeps every update close and every next step clear.`}</p>
+              {(role.value === 'USER' || mode === 'setup') && (
+                <button className="visual-mode-toggle" type="button" onClick={mode === 'setup' ? () => setMode('login') : toggleMode}>
+                  {mode === 'login' ? 'New here? Create an account' : 'Already with us? Sign in'} <IconArrowRight size={15} />
+                </button>
+              )}
             </div>
             <span className="auth-visual-caption">Thoughtful support. Clear next steps.</span>
           </div>

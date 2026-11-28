@@ -1,5 +1,6 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { fmtDateTime, initials, ticketId } from '../utils/format'
+import * as complaintService from '../services/complaintService'
 import { DeptBadge, PriorityBadge, StatusBadge } from './badges'
 import { IconGrid, IconList, IconUsers } from './icons'
 
@@ -67,20 +68,84 @@ function ReporterStack({ complaint }) {
 export function ComplaintImage({ complaint, className = '' }) {
   const providedImage = complaint.imageUrl || complaint.image || complaint.photoUrl || complaint.attachmentUrl
   const fallbackImage = CATEGORY_IMAGES[String(complaint.category || 'GENERAL').toUpperCase()] || CATEGORY_IMAGES.GENERAL
-  const [imageSrc, setImageSrc] = useState(providedImage || fallbackImage)
-  const [usedFallback, setUsedFallback] = useState(!providedImage)
+  const isStoredEvidence = typeof providedImage === 'string' && providedImage.startsWith('/complaints/')
+  const imageRef = useRef(null)
+  const [imageState, setImageState] = useState(() => ({
+    source: providedImage,
+    fallback: fallbackImage,
+    src: isStoredEvidence ? fallbackImage : providedImage || fallbackImage,
+    usedFallback: !providedImage || isStoredEvidence,
+  }))
+  const currentImage = imageState.source === providedImage && imageState.fallback === fallbackImage
+    ? imageState
+    : {
+        source: providedImage,
+        fallback: fallbackImage,
+        src: isStoredEvidence ? fallbackImage : providedImage || fallbackImage,
+        usedFallback: !providedImage || isStoredEvidence,
+      }
+
+  useEffect(() => {
+    let active = true
+    let objectUrl
+    if (!isStoredEvidence || !complaint.id) return undefined
+
+    const loadEvidence = () => {
+      complaintService.originalEvidenceBlob(complaint.id)
+        .then((url) => {
+          if (!active) {
+            URL.revokeObjectURL(url)
+            return
+          }
+          objectUrl = url
+          setImageState({
+            source: providedImage,
+            fallback: fallbackImage,
+            src: url,
+            usedFallback: false,
+          })
+        })
+        .catch((error) => {
+          if (active) console.error('Unable to load complaint evidence image.', error)
+        })
+    }
+
+    let observer
+    if (typeof IntersectionObserver !== 'undefined' && imageRef.current) {
+      observer = new IntersectionObserver((entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          observer.disconnect()
+          loadEvidence()
+        }
+      }, { rootMargin: '120px' })
+      observer.observe(imageRef.current)
+    } else {
+      loadEvidence()
+    }
+
+    return () => {
+      active = false
+      observer?.disconnect()
+      if (objectUrl) URL.revokeObjectURL(objectUrl)
+    }
+  }, [complaint.id, fallbackImage, isStoredEvidence, providedImage])
 
   const handleImageError = () => {
-    if (!usedFallback) {
-      setImageSrc(fallbackImage)
-      setUsedFallback(true)
+    if (!currentImage.usedFallback) {
+      setImageState({
+        source: providedImage,
+        fallback: fallbackImage,
+        src: fallbackImage,
+        usedFallback: true,
+      })
     }
   }
 
   return (
     <img
+      ref={imageRef}
       className={className}
-      src={imageSrc}
+      src={currentImage.src}
       alt={`${complaint.category || 'Service'} issue`}
       loading="lazy"
       onError={handleImageError}

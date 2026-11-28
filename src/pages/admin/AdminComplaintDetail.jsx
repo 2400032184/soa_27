@@ -35,12 +35,30 @@ export default function AdminComplaintDetail() {
   const [error, setError] = useState('')
   const [assignmentOpen, setAssignmentOpen] = useState(false)
   const [resolutionConfirmed, setResolutionConfirmed] = useState(false)
+  const [resolutionEvidenceUrl, setResolutionEvidenceUrl] = useState('')
+  const [rejectReason, setRejectReason] = useState('')
 
   const load = () => {
     return Promise.all([complaintService.complaintById(id), assignmentService.assignmentForComplaint(id)])
       .then(([c, a]) => {
-        setComplaint(c)
+        if (c?.imageUrl?.startsWith('/complaints/')) {
+          complaintService.originalEvidenceBlob(c.id)
+            .then((url) => setComplaint({ ...c, imageUrl: url }))
+            .catch(() => setComplaint(c))
+        } else {
+          setComplaint(c)
+        }
         setAssignment(a)
+        if (a?.status === 'RESOLVED' || a?.verificationStatus === 'PENDING') {
+          assignmentService.resolutionEvidenceBlob(a.id)
+            .then((url) => setResolutionEvidenceUrl((current) => {
+              if (current) URL.revokeObjectURL(current)
+              return url
+            }))
+            .catch(() => setResolutionEvidenceUrl(''))
+        } else {
+          setResolutionEvidenceUrl('')
+        }
         setForm((f) => ({
           ...f,
           department: f.department || c.category || 'GENERAL',
@@ -82,6 +100,7 @@ export default function AdminComplaintDetail() {
     try {
       await assignmentService.assignComplaint(user.name, {
         complaintId: complaint.id,
+        userId: complaint.userId,
         department: form.department,
         staffId: form.staffId,
         note: form.note.trim(),
@@ -137,14 +156,38 @@ export default function AdminComplaintDetail() {
     setBusy(true)
     setError('')
     try {
-      await assignmentService.updateStatus(user.name, {
+      await assignmentService.verifyResolution({
         assignmentId: assignment.id,
-        status: 'CLOSED',
-        resolutionNote: assignment.resolutionNote || 'Resolution confirmed by administrator.',
+        approved: true,
       })
       emitDataChanged()
       setResolutionConfirmed(true)
       toast.push(`Resolution confirmed for #${complaint.id}. The user has been notified.`, 'success')
+      await load()
+    } catch (err) {
+      setError(apiError(err))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const rejectResolution = async () => {
+    if (!assignment || assignment.status !== 'RESOLVED') return
+    if (!rejectReason.trim()) {
+      setError('A rejection reason is required.')
+      return
+    }
+    setBusy(true)
+    setError('')
+    try {
+      await assignmentService.verifyResolution({
+        assignmentId: assignment.id,
+        approved: false,
+        reason: rejectReason.trim(),
+      })
+      emitDataChanged()
+      toast.push(`Resolution for #${complaint.id} returned to staff for rework.`, 'success')
+      setRejectReason('')
       await load()
     } catch (err) {
       setError(apiError(err))
@@ -342,7 +385,36 @@ export default function AdminComplaintDetail() {
                     <span className="kv-val"><StatusBadge status={complaint.status} /></span>
                   </div>
                 </div>
-                {assignment.status === 'RESOLVED' && <button type="button" className="btn btn-success btn-block mt-16" onClick={confirmResolution} disabled={busy}><IconCheck size={15} /> Confirm Resolution</button>}
+                {assignment.status === 'RESOLVED' && (
+                  <div className="mt-16">
+                    <h4 className="card-title">Resolution verification</h4>
+                    {assignment.resolutionNote && <p className="card-sub mt-8">{assignment.resolutionNote}</p>}
+                    {resolutionEvidenceUrl && (
+                      <img
+                        src={resolutionEvidenceUrl}
+                        alt="Staff resolution evidence"
+                        style={{ width: '100%', maxHeight: 280, objectFit: 'contain', borderRadius: 12, marginTop: 12 }}
+                      />
+                    )}
+                    <label className="label mt-16" htmlFor="reject-reason">Rejection reason</label>
+                    <textarea
+                      id="reject-reason"
+                      className="textarea"
+                      value={rejectReason}
+                      onChange={(event) => setRejectReason(event.target.value)}
+                      placeholder="Required if rejecting and sending work back to staff."
+                      rows={3}
+                    />
+                    <div style={{ display: 'flex', gap: 10, marginTop: 12 }}>
+                      <button type="button" className="btn btn-success" onClick={confirmResolution} disabled={busy || !assignment.resolutionNote}>
+                        <IconCheck size={15} /> Approve and Close
+                      </button>
+                      <button type="button" className="btn btn-ghost" onClick={rejectResolution} disabled={busy}>
+                        Reject / Rework
+                      </button>
+                    </div>
+                  </div>
+                )}
                 {resolutionConfirmed && <div className="resolution-success"><span><IconCheck size={17} /></span><strong>Resolution confirmed</strong><small>User notification sent successfully.</small></div>}
               </div>
             </div>

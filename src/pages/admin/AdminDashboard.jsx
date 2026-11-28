@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import * as complaintService from '../../services/complaintService'
 import * as assignmentService from '../../services/assignmentService'
+import { apiError } from '../../api/client'
 import { onDataChanged } from '../../utils/events'
 import { timeAgo, ticketId } from '../../utils/format'
 import { PriorityBadge, StatusBadge } from '../../components/badges'
@@ -49,6 +50,7 @@ export default function AdminDashboard() {
   const navigate = useNavigate()
   const [complaints, setComplaints] = useState(null)
   const [assignments, setAssignments] = useState({})
+  const [loadError, setLoadError] = useState('')
   const [query, setQuery] = useState('')
   const [statusFilter, setStatusFilter] = useState('ALL')
   const [priorityFilter, setPriorityFilter] = useState('ALL')
@@ -63,11 +65,16 @@ export default function AdminDashboard() {
         .allComplaints()
         .then(async (c) => {
           if (!alive) return
+          setLoadError('')
           setComplaints(c)
           const assignmentEntries = await Promise.all(c.map(async (complaint) => [complaint.id, await assignmentService.assignmentForComplaint(complaint.id).catch(() => null)]))
           if (alive) setAssignments(Object.fromEntries(assignmentEntries))
         })
-        .catch(() => alive && setComplaints([]))
+        .catch((error) => {
+          if (!alive) return
+          setLoadError(apiError(error))
+          setComplaints((current) => current || [])
+        })
     load()
     const off = onDataChanged(load)
     return () => {
@@ -95,7 +102,7 @@ export default function AdminDashboard() {
     return order[a.urgency] - order[b.urgency]
   }), [complaints, assignments, escalationFilter])
 
-  if (!complaints) return <Spinner />
+  if (!complaints) return loadError ? <div className="card panel alert alert-error">{loadError}</div> : <Spinner />
 
   const count = (s) => complaints.filter((c) => c.status === s).length
   const escalatedCount = complaints.filter(escalated).length
@@ -146,6 +153,7 @@ export default function AdminDashboard() {
 
   return (
     <>
+      {loadError && <div className="alert alert-error" role="alert">Dashboard data could not be refreshed: {loadError}</div>}
       <div className="page-header">
         <div>
           <h1 className="page-title">Service Desk Overview</h1>

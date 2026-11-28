@@ -19,6 +19,7 @@ function notificationType(type, notification = {}) {
     return { label: 'Important', className: 'notification-type-escalated', icon: IconAlert }
   }
   if (normalized.includes('ASSIGN')) return { label: 'Assignment', className: 'notification-type-assignment', icon: IconUsers }
+  if (normalized.includes('VERIFICATION')) return { label: 'Resolution review', className: 'notification-type-status', icon: IconAlert }
   if (normalized.includes('STATUS') || normalized.includes('RESOLV')) return { label: 'Status update', className: 'notification-type-status', icon: IconCheck }
   if (normalized.includes('REOPEN')) return { label: 'Reopened', className: 'notification-type-reopened', icon: IconRefresh }
   return { label: 'New complaint', className: 'notification-type-created', icon: IconWrench }

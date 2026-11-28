@@ -15,6 +15,7 @@ function notificationType(type) {
   if (normalized.includes('ESCALAT')) return { label: 'Escalated', className: 'notification-type-escalated', icon: IconAlert }
   if (normalized.includes('DUPLICATE')) return { label: 'Shared report', className: 'notification-type-escalated', icon: IconUsers }
   if (normalized.includes('ASSIGN')) return { label: 'Assignment', className: 'notification-type-assignment', icon: IconUsers }
+  if (normalized.includes('VERIFICATION')) return { label: 'Resolution review', className: 'notification-type-status', icon: IconAlert }
   if (normalized.includes('STATUS') || normalized.includes('RESOLV')) return { label: 'Status update', className: 'notification-type-status', icon: IconCheck }
   if (normalized.includes('REOPEN')) return { label: 'Reopened', className: 'notification-type-reopened', icon: IconRefresh }
   return { label: 'New complaint', className: 'notification-type-created', icon: IconWrench }
@@ -26,7 +27,7 @@ function notificationSource(notification) {
   const type = String(notification.type || '').toUpperCase()
   const inferredRole = type.includes('ASSIGN') || type.includes('COMPLETED_REVIEW')
     ? 'ADMIN'
-    : type.includes('STATUS') || type.includes('RESOLV')
+    : type.includes('STATUS') || type.includes('RESOLV') || type.includes('VERIFICATION')
       ? 'STAFF'
       : type.includes('COMPLAINT') || type.includes('DUPLICATE')
         ? 'USER'

@@ -11,7 +11,8 @@ import { IconPlus, IconUsers } from '../../components/icons'
 import { DEPARTMENTS } from '../../constants'
 import { initials } from '../../utils/format'
 
-const EMPTY = { name: '', email: '', password: '', department: 'GENERAL' }
+const EMPTY = { name: '', username: '', email: '', password: '', department: 'GENERAL' }
+const accountName = (name, fallback) => String(name || '').trim() || fallback
 
 export default function StaffManagement() {
   const toast = useToast()
@@ -21,6 +22,9 @@ export default function StaffManagement() {
   const [error, setError] = useState('')
   const [loadError, setLoadError] = useState('')
   const [busy, setBusy] = useState(false)
+  const [selectionRole, setSelectionRole] = useState(null)
+  const [selectedIds, setSelectedIds] = useState([])
+  const [deleting, setDeleting] = useState(false)
 
   const load = () =>
     userService
@@ -40,11 +44,60 @@ export default function StaffManagement() {
 
   const set = (key) => (e) => setForm((f) => ({ ...f, [key]: e.target.value }))
 
+  const toggleDeleteMode = (role) => {
+    setSelectionRole((current) => current === role ? null : role)
+    setSelectedIds([])
+  }
+
+  const toggleSelected = (id) => {
+    setSelectedIds((current) => current.includes(id)
+      ? current.filter((selectedId) => selectedId !== id)
+      : [...current, id])
+  }
+
+  const deleteSelected = async (role) => {
+    const selected = users.filter((account) => account.role === role && selectedIds.includes(account.id))
+    if (!selected.length) return
+
+    const accountType = role === 'STAFF' ? 'staff account(s)' : 'user account(s)'
+    const confirmed = window.confirm(
+      `Permanently delete ${selected.length} selected ${accountType}? Login access will be removed; complaint and assignment records remain. Reassign open staff work first.`
+    )
+    if (!confirmed) return
+
+    setDeleting(true)
+    try {
+      const results = await Promise.allSettled(selected.map((account) => userService.deleteAccount(account.id)))
+      const failed = results.filter((result) => result.status === 'rejected')
+      const deletedIds = selected
+        .filter((_, index) => results[index].status === 'fulfilled')
+        .map((account) => account.id)
+      setSelectedIds((current) => current.filter((id) => !deletedIds.includes(id)))
+      if (deletedIds.length) emitDataChanged()
+      await load()
+
+      if (failed.length) {
+        const detail = apiError(failed[0].reason)
+        toast.push(`${deletedIds.length} ${accountType} deleted; ${failed.length} failed. ${detail}`, 'error')
+      } else {
+        toast.push(`${deletedIds.length} ${accountType} deleted.`, 'success')
+      }
+    } finally {
+      setDeleting(false)
+    }
+  }
+
   const submit = async (e) => {
     e.preventDefault()
     setError('')
-    if (!form.name.trim() || !form.email.trim() || !form.password) {
-      const message = 'All fields are required.'
+    if (!form.name.trim() || !form.username.trim() || !form.email.trim() || !form.password || !form.department) {
+      const message = 'Name, username, email, password and department are required.'
+      setError(message)
+      toast.push(message, 'error')
+      return
+    }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.email.trim())) {
+      const message = 'Enter a valid email address.'
       setError(message)
       toast.push(message, 'error')
       return
@@ -59,6 +112,7 @@ export default function StaffManagement() {
     try {
       await userService.createStaff({
         name: form.name.trim(),
+        username: form.username.trim(),
         email: form.email.trim(),
         password: form.password,
         department: form.department,
@@ -81,6 +135,42 @@ export default function StaffManagement() {
   const staff = users.filter((u) => u.role === 'STAFF')
   const customers = users.filter((u) => u.role === 'USER')
   const admins = users.filter((u) => u.role === 'ADMIN')
+  const accountsForRole = (role) => role === 'STAFF' ? staff : customers
+  const renderDeleteControls = (role) => {
+    const isSelecting = selectionRole === role
+    const accounts = accountsForRole(role)
+    const allSelected = accounts.length > 0 && accounts.every((account) => selectedIds.includes(account.id))
+    if (!isSelecting) {
+      return (
+        <button type="button" className="btn btn-ghost" onClick={() => toggleDeleteMode(role)}>
+          Select to delete
+        </button>
+      )
+    }
+    return (
+      <div className="account-delete-actions">
+        <button
+          type="button"
+          className="btn btn-ghost"
+          disabled={!accounts.length || deleting}
+          onClick={() => setSelectedIds(allSelected ? [] : accounts.map((account) => account.id))}
+        >
+          {allSelected ? 'Clear selection' : 'Select all'}
+        </button>
+        <button type="button" className="btn btn-ghost" disabled={deleting} onClick={() => toggleDeleteMode(role)}>
+          Cancel
+        </button>
+        <button
+          type="button"
+          className="btn btn-primary"
+          disabled={!selectedIds.length || deleting}
+          onClick={() => deleteSelected(role)}
+        >
+          {deleting ? 'Deleting…' : `Delete selected (${selectedIds.length})`}
+        </button>
+      </div>
+    )
+  }
 
   return (
     <>
@@ -99,15 +189,30 @@ export default function StaffManagement() {
       <section className="card staff-directory-section">
         <div className="panel row-between staff-directory-heading">
           <div><span className="dashboard-eyebrow">CUSTOMER ACCOUNTS</span><h2 className="card-title mt-8">Users</h2></div>
-          <span className="staff-directory-count">{customers.length}</span>
+          <div className="account-delete-actions">
+            <span className="staff-directory-count">{customers.length}</span>
+            {renderDeleteControls('USER')}
+          </div>
         </div>
         {customers.length ? (
           <div className="table-wrap">
             <table className="data-table">
-              <thead><tr><th>Name</th><th>Email</th><th>Account type</th></tr></thead>
+              <thead><tr>{selectionRole === 'USER' && <th>Select</th>}<th>Name</th><th>Email</th><th>Account type</th></tr></thead>
               <tbody>{customers.map((customer) => (
                 <tr key={customer.id}>
-                  <td className="cell-strong">{customer.name}</td>
+                  {selectionRole === 'USER' && (
+                    <td>
+                      <input
+                        className="account-select-checkbox"
+                        type="checkbox"
+                        checked={selectedIds.includes(customer.id)}
+                        onChange={() => toggleSelected(customer.id)}
+                        aria-label={`Select ${accountName(customer.name, 'user account')} for deletion`}
+                        disabled={deleting}
+                      />
+                    </td>
+                  )}
+                  <td className="cell-strong">{accountName(customer.name, 'Unnamed account')}</td>
                   <td className="cell-muted">{customer.email}</td>
                   <td><RoleBadge role={customer.role} /></td>
                 </tr>
@@ -120,15 +225,28 @@ export default function StaffManagement() {
       <section className="card staff-directory-section">
         <div className="panel row-between staff-directory-heading">
           <div><span className="dashboard-eyebrow">SERVICE TEAM</span><h2 className="card-title mt-8">Staff members</h2><p className="card-sub">Team members and their assigned service areas</p></div>
-          <span className="staff-directory-count">{staff.length}</span>
+          <div className="account-delete-actions">
+            <span className="staff-directory-count">{staff.length}</span>
+            {renderDeleteControls('STAFF')}
+          </div>
         </div>
         {staff.length ? (
           <div className="staff-directory-grid">
             {staff.map((member) => (
               <article className="staff-directory-card" key={member.id}>
+                {selectionRole === 'STAFF' && (
+                  <input
+                    className="account-select-checkbox"
+                    type="checkbox"
+                    checked={selectedIds.includes(member.id)}
+                    onChange={() => toggleSelected(member.id)}
+                    aria-label={`Select ${accountName(member.name, 'staff account')} for deletion`}
+                    disabled={deleting}
+                  />
+                )}
                 <div className="staff-directory-avatar" aria-hidden="true">{initials(member.name)}</div>
                 <div className="staff-directory-info">
-                  <h3>{member.name}</h3>
+                  <h3>{accountName(member.name, 'Unnamed staff member')}</h3>
                   <p>{member.email}</p>
                   <div className="staff-directory-badges">
                     <RoleBadge role={member.role} />
@@ -144,7 +262,7 @@ export default function StaffManagement() {
       {admins.length > 0 && (
         <section className="card staff-directory-section">
           <div className="panel row-between staff-directory-heading">
-            <div><span className="dashboard-eyebrow">SYSTEM ACCESS</span><h2 className="card-title mt-8">Administrators</h2></div>
+            <div><span className="dashboard-eyebrow">SYSTEM ACCESS</span><h2 className="card-title mt-8">Administrators</h2><p className="card-sub">The primary administrator account is protected from deletion.</p></div>
             <span className="staff-directory-count">{admins.length}</span>
           </div>
           <div className="staff-directory-grid">
@@ -152,7 +270,7 @@ export default function StaffManagement() {
               <article className="staff-directory-card" key={admin.id}>
                 <div className="staff-directory-avatar" aria-hidden="true">{initials(admin.name)}</div>
                 <div className="staff-directory-info">
-                  <h3>{admin.name}</h3>
+                  <h3>{accountName(admin.name, 'Unnamed administrator')}</h3>
                   <p>{admin.email}</p>
                   <div className="staff-directory-badges"><RoleBadge role={admin.role} /></div>
                 </div>
@@ -172,6 +290,12 @@ export default function StaffManagement() {
             <input id="sname" className="input" value={form.name} onChange={set('name')} autoFocus placeholder="e.g. Priya Nair" />
           </div>
           <div className="field">
+            <label className="label" htmlFor="susername">
+              Username <span className="required">*</span>
+            </label>
+            <input id="susername" className="input" value={form.username} onChange={set('username')} placeholder="e.g. priya.nair" />
+          </div>
+          <div className="field">
             <label className="label" htmlFor="semail">
               Email <span className="required">*</span>
             </label>
@@ -182,7 +306,7 @@ export default function StaffManagement() {
               <label className="label" htmlFor="spassword">
                 Temp password <span className="required">*</span>
               </label>
-              <input id="spassword" type="text" className="input" value={form.password} onChange={set('password')} placeholder="Min. 6 characters" />
+              <input id="spassword" type="password" className="input" value={form.password} onChange={set('password')} placeholder="Min. 6 characters" autoComplete="new-password" />
             </div>
             <div className="field">
               <label className="label" htmlFor="sdept">

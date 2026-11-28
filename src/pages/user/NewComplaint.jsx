@@ -30,6 +30,7 @@ export default function NewComplaint() {
   const [fieldErrors, setFieldErrors] = useState({})
   const [createdComplaint, setCreatedComplaint] = useState(null)
   const [imageName, setImageName] = useState('')
+  const [evidenceFile, setEvidenceFile] = useState(null)
   const imageInputRef = useRef(null)
   const [form, setForm] = useState(() => {
     try {
@@ -70,6 +71,7 @@ export default function NewComplaint() {
       setFieldErrors({})
       setError('')
       setImageName('')
+      setEvidenceFile(null)
       setCreatedComplaint(null)
     }
     const focusVoiceField = (event) => {
@@ -131,6 +133,7 @@ export default function NewComplaint() {
       }
       setForm((current) => ({ ...current, imageUrl: reader.result }))
       setImageName(file.name)
+      setEvidenceFile(file)
       setFieldErrors((current) => ({ ...current, image: '' }))
     }
     reader.onerror = () => {
@@ -145,6 +148,7 @@ export default function NewComplaint() {
   const removeImage = useCallback(() => {
     setForm((current) => ({ ...current, imageUrl: '' }))
     setImageName('')
+    setEvidenceFile(null)
     setFieldErrors((current) => ({ ...current, image: 'Please attach a photo of the issue.' }))
     if (imageInputRef.current) imageInputRef.current.value = ''
   }, [])
@@ -189,6 +193,7 @@ export default function NewComplaint() {
         category: form.category,
         priority: form.priority,
         imageUrl: form.imageUrl,
+        file: evidenceFile,
       })
       emitDataChanged()
       toast.push(complaint.reportCount > 1
@@ -211,7 +216,7 @@ export default function NewComplaint() {
   const completion = useMemo(() => Math.round(([form.title, form.description, form.imageUrl].filter((value) => value.trim()).length / 3) * 100), [form.title, form.description, form.imageUrl])
 
   if (createdComplaint) {
-    return <div className="container-narrow complaint-success-page">    <div className="complaint-success-card"><div className="success-check"><IconCheck size={32} /></div><p className="dashboard-eyebrow">COMPLAINT SUBMITTED</p><h1>Your complaint is on its way</h1><p className="complaint-success-copy">We have sent your request to the service desk. You can follow every update from the tracking page.</p><div className="ticket-id-card"><span>Ticket ID</span><strong>#{createdComplaint.id}</strong></div><div className="success-actions"><button type="button" className="btn btn-primary" onClick={() => navigate(`/user/complaints/${createdComplaint.id}`)}>Track Complaint <IconArrowRight size={16} /></button><button type="button" className="btn btn-outline" onClick={() => { setForm(EMPTY); setImageName(''); setCreatedComplaint(null) }}><IconPlus size={16} /> Create Another</button></div></div></div>
+    return <div className="container-narrow complaint-success-page">    <div className="complaint-success-card"><div className="success-check"><IconCheck size={32} /></div><p className="dashboard-eyebrow">COMPLAINT SUBMITTED</p><h1>Your complaint is on its way</h1><p className="complaint-success-copy">We have sent your request to the service desk. You can follow every update from the tracking page.</p><div className="ticket-id-card"><span>Ticket ID</span><strong>#{createdComplaint.id}</strong></div><div className="success-actions"><button type="button" className="btn btn-primary" onClick={() => navigate(`/user/complaints/${createdComplaint.id}`)}>Track Complaint <IconArrowRight size={16} /></button><button type="button" className="btn btn-outline" onClick={() => { setForm(EMPTY); setImageName(''); setEvidenceFile(null); setCreatedComplaint(null) }}><IconPlus size={16} /> Create Another</button></div></div></div>
   }
 
   return (
